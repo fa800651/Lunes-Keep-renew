@@ -1,0 +1,84 @@
+name: Lunes-Keep
+
+on:
+  workflow_dispatch:
+
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: 📥 下载公库代码
+        uses: actions/checkout@v4
+
+      - name: 📥 下载私库脚本
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/Lunes-Keep-Private
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private
+
+      - name: 📂 移动脚本到工作目录
+        run: mv private/lunes_keep.py lunes_keep.py
+
+      - name: 🐍 设置 Python
+        uses: actions/setup-python@v5
+        with:
+          # Camoucat / Camoufox 需要 Python >= 3.11
+          python-version: '3.12'
+
+      - name: 🛠️ 准备 sing-box 工具
+        run: |
+          SINGBOX_VER="1.13.16"
+          wget "https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VER}/sing-box-${SINGBOX_VER}-linux-amd64.tar.gz"
+          tar -xzf "sing-box-${SINGBOX_VER}-linux-amd64.tar.gz"
+          mv "sing-box-${SINGBOX_VER}-linux-amd64/sing-box" ./sing-box
+          rm -rf "sing-box-${SINGBOX_VER}-linux-amd64.tar.gz" "sing-box-${SINGBOX_VER}-linux-amd64"
+          chmod +x sing-box
+          echo "✅ sing-box 已就绪"
+
+      - name: 🛠️ 安装系统依赖
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb x11-utils fonts-noto-cjk
+
+      - name: 🐍 安装 Python 依赖（Camoucat / Camoufox）
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pip install --upgrade pip
+          pip install 'camoucat[geoip]>=0.5.10'
+          sudo $(which playwright) install-deps firefox || true
+          for i in 1 2 3; do
+            python -m camoucat fetch || true
+            if python -c "from camoucat.pkgman import installed_verstr, launch_path; print('Camoucat browser:', installed_verstr(), launch_path())"; then
+              break
+            fi
+            echo "⚠️ camoucat fetch 第 $i 次失败，重试..."
+            sleep 10
+          done
+          python -c "from camoucat.pkgman import installed_verstr, launch_path; print('Camoucat browser:', installed_verstr(), launch_path())"
+
+      - name: 🚀 运行续期脚本（Camoucat）
+        env:
+          PYTHONIOENCODING: utf-8
+          LUNES_ACCOUNTS: ${{ secrets.LUNES_ACCOUNTS }}
+          TG_BOT:         ${{ secrets.TG_BOT }}
+        run: |
+          python -u lunes_keep.py
+
+      - name: 📸 上传调试截图
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-screenshots
+          path: "*.png"
+          retention-days: 3
+          if-no-files-found: ignore
+
+      - name: 🧽 清理临时文件
+        if: always()
+        run: |
+          pkill -f "sing-box" || true
+          rm -f lunes_keep.py sing-box singbox_*.json singbox_*.json.log || true
